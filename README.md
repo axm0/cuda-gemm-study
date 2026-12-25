@@ -2,7 +2,7 @@
 
 A staged optimization of fp32 matrix multiply in CUDA, measured at each step with Nsight Compute and reported as a percentage of cuBLAS. Five kernels, one harness, one measurement protocol.
 
-The point is not to beat cuBLAS. It is to show, with profiler evidence, what each classic optimization buys and why.
+The point is not to beat cuBLAS. It is to show, with profiler evidence, what each classic optimization buys and why. The steps are well known: [siboehm/SGEMM_CUDA](https://github.com/siboehm/SGEMM_CUDA) covers the same sequence and takes it further.
 
 | Stage | Kernel | What changes |
 |---|---|---|
@@ -15,7 +15,7 @@ The point is not to beat cuBLAS. It is to show, with profiler evidence, what eac
 
 ## Results
 
-Tesla T4 (40 SMs, 48 KB smem/block), CUDA 13.0 driver 580.82, Google Colab, 2026-10-12. Mean of 20 launches after one warm-up; every stage passed the correctness gate against cuBLAS (relative Frobenius error at fp32 rounding level, 1e-7 to 1e-6; exactly 0 at 4096 because the inputs there happen to accumulate identically).
+Tesla T4 (40 SMs, 48 KB smem/block), CUDA 13.0 driver 580.82, Google Colab, 2026-10-12. Mean of 20 launches after one warm-up; every stage passed the correctness gate against cuBLAS (relative Frobenius error at fp32 rounding level, 1e-7 to 1e-6; exactly 0 at 4096, which I have not explained).
 
 **1024 x 1024 x 1024**
 
@@ -53,7 +53,7 @@ Stage 0 is skipped at 4096 (it takes minutes and shows nothing new).
 
 What the numbers say:
 
-- **Coalescing alone is 7x** (stage 0 to 1). Same arithmetic, same memory volume; the only change is which thread reads which address. This is the single largest step and it costs zero extra instructions.
+- **Coalescing alone is 6.8x at 1024 and 4.0x at 2048** (stage 0 to 1). Same arithmetic; the only change is which thread reads which address. At 2048, L1 traffic falls from 146 GB to 43 GB and L2 traffic rises from 4.40 GB to 5.49 GB. This is the single largest step and it costs zero extra instructions.
 - **Shared-memory tiling is a modest win on top of that** (1.3x to 1.9x) because the 32x32 tile still does one FMA per two smem loads, so the kernel stays bound on load issue, not DRAM.
 - **Register tiling is the second big step** (3.4x to 3.6x over stage 2). Each thread owns an 8x8 micro-tile, so one smem load of A and one of B feed 64 FMAs. Arithmetic intensity per load is what finally lets the SM do math instead of waiting.
 - **Vectorizing** the global loads and stores buys the last 5 to 13 percent by cutting load instruction count and L1 wavefronts.
@@ -74,7 +74,7 @@ Raw per-stage CSVs are in `results/ncu/` (Nsight Compute 2025.3.1 on the same T4
 Reading the table against the timings:
 
 - **Stage 0 is latency-bound, not bandwidth-bound.** DRAM sits at 3.5 percent and the SM is 12 percent busy; the warps are parked on long-scoreboard stalls waiting for uncoalesced loads to return. Full occupancy buys nothing because every warp is waiting on the same thing.
-- **Stage 1's "80 percent SM throughput" is the load/store unit, not the FMA pipe.** `sm__throughput` reports the busiest sub-unit. Coalescing made the LSU the bottleneck at 10x the GFLOP/s, with DRAM now at 35 percent. The kernel is issue-bound on loads.
+- **Stage 1's "80 percent SM throughput" is the load/store unit, not the FMA pipe.** `sm__throughput` reports the busiest sub-unit. Coalescing made the LSU the bottleneck at 4x the GFLOP/s (120 to 485), with DRAM throughput up 10x, from 3.5 to 35.5 percent. The kernel is issue-bound on loads.
 - **Stage 2 cuts L2 traffic 2.5x and moves the stall to MIO throttle.** That is shared memory saying it cannot serve two smem loads per FMA fast enough. The fix is more math per load, not more occupancy.
 - **Stage 3 trades occupancy for intensity on purpose.** Registers per thread go 42 to 120, occupancy halves to 47 percent, L2 bytes fall another 3.3x, and GFLOP/s rises 3.6x. The remaining MIO stalls are the scalar smem reads feeding the 8x8 micro-tile.
 - **Stage 4's float4 loads collapse the MIO stall 14x** (403k to 29k) while occupancy drops to 25 percent at 143 registers. The SM is now 54 percent busy on the FMA pipe with DRAM at 6 percent: the kernel is compute-issue-bound at low occupancy, which is exactly where software pipelining (double-buffered smem) would pay off next.
