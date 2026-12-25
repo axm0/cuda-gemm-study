@@ -54,10 +54,10 @@ Stage 0 is skipped at 4096 (it takes minutes and shows nothing new).
 What the numbers say:
 
 - **Coalescing alone is 6.8x at 1024 and 4.0x at 2048** (stage 0 to 1). Same arithmetic; the only change is which thread reads which address. At 2048, L1 traffic falls from 146 GB to 43 GB and L2 traffic rises from 4.40 GB to 5.49 GB. This is the single largest step and it costs zero extra instructions.
-- **Shared-memory tiling is a modest win on top of that** (1.3x to 1.9x) because the 32x32 tile still does one FMA per two smem loads, so the kernel stays bound on load issue, not DRAM.
-- **Register tiling is the second big step** (3.4x to 3.6x over stage 2). Each thread owns an 8x8 micro-tile, so one smem load of A and one of B feed 64 FMAs. Arithmetic intensity per load is what finally lets the SM do math instead of waiting.
+- **Shared-memory tiling is a modest win on top of that** (1.2x to 1.9x) because the 32x32 tile still does one FMA per two smem loads, so the kernel stays bound on load issue, not DRAM.
+- **Register tiling is the second big step** (3.4x to 3.6x over stage 2). Each thread owns an 8x8 micro-tile, so 8 loads of A and 8 of B feed 64 FMAs. That is 4 FMAs per load instead of half of one, which finally lets the SM do math instead of waiting.
 - **Vectorizing** the global loads and stores buys the last 5 to 13 percent by cutting load instruction count and L1 wavefronts.
-- **Against cuBLAS: 76 to 83 percent** at 1024 and 4096. The gap at 2048 (66 percent) is where cuBLAS's own kernel peaks (5.3 TFLOP/s), suggesting its tile shape and software pipelining suit that size better than the fixed 128x128x8 tile here. Closing that is the obvious next step: double-buffered smem loads to overlap global fetch with compute.
+- **Against cuBLAS: 66 to 83 percent**, lowest at 2048, where cuBLAS itself is fastest (5.3 TFLOP/s). I did not test why. This is one run on a Colab T4 without fixed clocks. The next thing I would try is double-buffered smem loads, to overlap global fetch with compute.
 
 ### Nsight Compute, 2048 x 2048 x 2048
 
