@@ -15,6 +15,8 @@ The point is not to beat cuBLAS. It is to show, with profiler evidence, what eac
 
 ## Results
 
+The historical results below checked only the warmup. The current harness also checks the last timed output against cuBLAS after the timer stops. It fills the output with NaNs before each phase and exits with code 3 if either relative error fails the threshold. The check sees only the final buffer. An intermediate error can be overwritten, and a skipped final write can leave an earlier correct result.
+
 Tesla T4 (40 SMs, 48 KB smem/block), CUDA 13.0 driver 580.82, Google Colab, 2026-10-12. Mean of 20 launches after one warm-up; every stage passed the correctness gate against cuBLAS (relative Frobenius error at fp32 rounding level, 1e-7 to 1e-6; exactly 0 at 4096, which I have not explained).
 
 **1024 x 1024 x 1024**
@@ -102,7 +104,7 @@ python3 scripts/plot.py
 ## Layout
 
 - `src/kernels.cu`: the five kernels, each commented with the single idea it adds
-- `src/main.cu`: harness: cuBLAS reference, elementwise correctness gate, cudaEvent timing, CSV
+- `src/main.cu`: harness: cuBLAS reference, relative Frobenius error check, cudaEvent timing, CSV
 - `scripts/profile.sh`: Nsight Compute metric capture per stage
 - `scripts/plot.py`: table and bar chart from the CSV
 - `docs/MEASUREMENT.md`: the protocol every number follows, and what each stage should show in the profiler

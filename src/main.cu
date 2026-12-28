@@ -48,8 +48,9 @@ int main(int argc, char** argv) {
 
   cublasHandle_t h; CB(cublasCreate(&h));
   FILE* f = fopen(csv.c_str(), "w");
-  fprintf(f, "gpu,stage,M,N,K,ms,gflops,pct_of_cublas,rel_fro_err,max_abs_err\n");
+  fprintf(f, "gpu,stage,M,N,K,ms,gflops,pct_of_cublas,rel_fro_err,max_abs_err,timed_rel_fro_err,timed_max_abs_err\n");
 
+  bool failed = false;
   std::mt19937 rng(42); std::uniform_real_distribution<float> U(-1.f, 1.f);
   for (int n : sizes) {
     int M = n, N = n, K = n;
@@ -69,25 +70,33 @@ int main(int argc, char** argv) {
     float ms_cb; CK(cudaEventElapsedTime(&ms_cb, e0, e1)); ms_cb /= iters;
     double gf_cb = flop / (ms_cb * 1e6);
     printf("\n[%d x %d x %d]\n  %-14s %8.3f ms  %8.1f GFLOP/s  (100.0%%)\n", M, N, K, "5_cublas", ms_cb, gf_cb);
-    fprintf(f, "%s,5_cublas,%d,%d,%d,%.4f,%.1f,100.0,0,0\n", prop.name, M, N, K, ms_cb, gf_cb);
+    fprintf(f, "%s,5_cublas,%d,%d,%d,%.9g,%.1f,100.0,0,0,0,0\n", prop.name, M, N, K, ms_cb, gf_cb);
 
     for (int s = 0; s < 5; ++s) {
       if (only >= 0 && s != only) continue;
       Stage st = (Stage)s;
       if (s == 0 && n > 2048) { printf("  %-14s skipped (too slow at this size)\n", stage_name(st)); continue; }
-      CK(cudaMemset(dC, 0, sc * 4));
+      CK(cudaMemset(dC, 0xff, sc * 4));
       launch(st, dA, dB, dC, M, N, K, 0); CK(cudaGetLastError()); CK(cudaDeviceSynchronize());
       CK(cudaMemcpy(hC.data(), dC, sc * 4, cudaMemcpyDeviceToHost));
       Err err = compare(hRef, hC);
+      // Poison the buffer outside the timed region so a no-op cannot reuse the warmup.
+      CK(cudaMemset(dC, 0xff, sc * 4));
       CK(cudaEventRecord(e0)); for (int i = 0; i < iters; ++i) launch(st, dA, dB, dC, M, N, K, 0); CK(cudaEventRecord(e1)); CK(cudaEventSynchronize(e1));
+      CK(cudaGetLastError());
+      CK(cudaMemcpy(hC.data(), dC, sc * 4, cudaMemcpyDeviceToHost));
+      Err timed = compare(hRef, hC);
       float ms; CK(cudaEventElapsedTime(&ms, e0, e1)); ms /= iters;
       double gf = flop / (ms * 1e6), pct = 100.0 * gf / gf_cb;
-      printf("  %-14s %8.3f ms  %8.1f GFLOP/s  (%5.1f%%)  rel_fro=%.1e max_abs=%.1e%s\n", stage_name(st), ms, gf, pct, err.rel_fro, err.max_abs, err.rel_fro < REL_FRO_TOL ? "" : "  <-- WRONG");
-      fprintf(f, "%s,%s,%d,%d,%d,%.4f,%.1f,%.1f,%.2e,%.2e\n", prop.name, stage_name(st), M, N, K, ms, gf, pct, err.rel_fro, err.max_abs);
+      bool ok = err.rel_fro < REL_FRO_TOL && timed.rel_fro < REL_FRO_TOL;
+      failed |= !ok;
+      printf("  %-14s %8.3f ms  %8.1f GFLOP/s  (%5.1f%%)  warmup_rel=%.1e timed_rel=%.1e timed_abs=%.1e%s\n",
+             stage_name(st), ms, gf, pct, err.rel_fro, timed.rel_fro, timed.max_abs, ok ? "" : "  <-- WRONG");
+      fprintf(f, "%s,%s,%d,%d,%d,%.9g,%.1f,%.1f,%.17g,%.17g,%.17g,%.17g\n", prop.name, stage_name(st), M, N, K, ms, gf, pct, err.rel_fro, err.max_abs, timed.rel_fro, timed.max_abs);
     }
     CK(cudaFree(dA)); CK(cudaFree(dB)); CK(cudaFree(dC));
   }
   fclose(f); CB(cublasDestroy(h));
   printf("\nwrote %s\n", csv.c_str());
-  return 0;
+  return failed ? 3 : 0;
 }

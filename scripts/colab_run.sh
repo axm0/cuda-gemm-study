@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Rebuild, bench, dump CSV, and attempt an Nsight Compute capture. Safe to re-run.
 set -uo pipefail
-cmake --build build -j 2>&1 | tail -1
-./build/gemm_bench --sizes 1024,2048,4096 --iters 20
+cmake --build build -j 2>&1 | tail -1 || exit $?
+./build/gemm_bench --sizes 1024,2048,4096 --iters 20 || exit $?
 echo "===CSV==="; cat results/bench.csv; echo "===ENDCSV==="
 echo "===NCU==="
 if command -v ncu >/dev/null; then
